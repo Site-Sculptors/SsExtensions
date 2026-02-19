@@ -84,22 +84,26 @@ namespace SsRefactor
                 var convertedFields = new List<string>();
                 var skippedProperties = new List<string>();
                 foreach (var block in blocks)
+            {
+                // Check if block is fully commented out
+                var blockNoWhitespace = block.Replace("\r", "").Replace("\n", "").Trim();
+                bool isSingleLineComment = blockNoWhitespace.StartsWith("//");
+                bool isMultiLineComment = blockNoWhitespace.StartsWith("/*") && blockNoWhitespace.EndsWith("*/");
+                if (isSingleLineComment || isMultiLineComment)
                 {
-                    // Check if block is fully commented out
-                    var blockNoWhitespace = block.Replace("\r", "").Replace("\n", "").Trim();
-                    bool isSingleLineComment = blockNoWhitespace.StartsWith("//");
-                    bool isMultiLineComment = blockNoWhitespace.StartsWith("/*") && blockNoWhitespace.EndsWith("*/");
-                    if (isSingleLineComment || isMultiLineComment)
-                    {
-                        skippedProperties.Add(block);
-                        continue;
-                    }
-                    var propInfo = PropertyRegexHelper.MatchProperty(block);
+                    skippedProperties.Add(block);
+                    continue;
+                }
+                var propInfos = PropertyRegexHelper.ExtractAllProperties(block);
+                bool anyConverted = false;
+                foreach (var propInfo in propInfos)
+                {
                     if (propInfo != null && propInfo.NoMatchReason == null)
                     {
+                        // Generate a full property with a private backing field and SetProperty logic
                         var type = propInfo.Type;
-                        var field = propInfo.FieldName ?? ("_" + char.ToLowerInvariant(propInfo.PropertyName[0]) + propInfo.PropertyName.Substring(1));
                         var propertyName = propInfo.PropertyName;
+                        var field = "_" + char.ToLowerInvariant(propertyName[0]) + propertyName.Substring(1);
                         var sb = new System.Text.StringBuilder();
                         sb.AppendLine($"private {type} {field};");
                         sb.AppendLine($"public {type} {propertyName}");
@@ -111,12 +115,14 @@ namespace SsRefactor
                         var indent = PropertyRegexHelper.GetLeadingWhitespace(block);
                         var indentedOutput = string.Join("\n", output.Split('\n')).Replace("\n", "\n" + indent);
                         convertedFields.Add(indent + indentedOutput);
-                    }
-                    else
-                    {
-                        skippedProperties.Add(block);
+                        anyConverted = true;
                     }
                 }
+                if (!anyConverted)
+                {
+                    skippedProperties.Add(block);
+                }
+            }
                 // If no blocks were detected, preserve the original selection as skipped
                 if (blocks.Count == 0 && !string.IsNullOrWhiteSpace(selectedText))
                 {

@@ -47,39 +47,64 @@ namespace SsRefactor
             return match.Success ? match.Groups[1].Value : string.Empty;
         }
 
-        public static PropertyInfo MatchProperty(string text)
+
+        /// <summary>
+        /// Extracts all properties (auto, observable, full) from the given text, supporting multiple properties per line and nullable types.
+        /// </summary>
+        public static List<PropertyInfo> ExtractAllProperties(string text)
         {
-            // Remove comments before matching
+            var results = new List<PropertyInfo>();
             var noComments = RemoveComments(text);
-            // 1. Observable property
-            var obsMatch = Regex.Match(noComments, @"\[ObservableProperty\]\s*private\s+([\w<>,\[\]\.\?]+)\s+_([\w_]+);", RegexOptions.Singleline);
-            if (obsMatch.Success)
+
+            // 1. Observable properties (one per line)
+            var obsRegex = new Regex(@"\[ObservableProperty\]\s*private\s+([\w<>,\[\]\.\?]+)\s+_([\w_]+);", RegexOptions.Singleline);
+            foreach (Match obsMatch in obsRegex.Matches(noComments))
             {
                 var type = obsMatch.Groups[1].Value;
                 var field = "_" + obsMatch.Groups[2].Value;
                 var propertyName = char.ToUpperInvariant(obsMatch.Groups[2].Value[0]) + obsMatch.Groups[2].Value.Substring(1);
-                return new PropertyInfo { Type = type, FieldName = field, PropertyName = propertyName, Kind = "Observable" };
+                results.Add(new PropertyInfo { Type = type, FieldName = field, PropertyName = propertyName, Kind = "Observable" });
             }
 
-            // 2. Auto-property
-            var autoMatch = Regex.Match(noComments, "(public|private|protected|internal)\\s+([\\w<>,\\[\\]\\.\\?]+)\\s+([\\w_]+)\\s*\\{\\s*get;\\s*set;\\s*\\}", RegexOptions.Singleline);
-            if (autoMatch.Success)
+            // 2. Auto-properties (multiple per line supported)
+            // This regex matches all auto-properties in the text, including nullable types and generic types
+            var autoRegex = new Regex(@"(public|private|protected|internal)\s+([\w<>,\[\]\.\?]+)\s+([\w_]+)\s*\{\s*get;\s*set;\s*\}", RegexOptions.Singleline);
+            foreach (Match autoMatch in autoRegex.Matches(noComments))
             {
                 var type = autoMatch.Groups[2].Value;
                 var propertyName = autoMatch.Groups[3].Value;
-                return new PropertyInfo { Type = type, PropertyName = propertyName, Kind = "Auto" };
+                results.Add(new PropertyInfo { Type = type, PropertyName = propertyName, Kind = "Auto" });
             }
 
-            // If not observable or auto, and is multi-line, try full property block matching
-            if (noComments.Contains("\n") || noComments.Contains("\r"))
+            // 3. Full property blocks (multi-line, fallback to existing logic)
+            // Try to find all full property blocks by splitting on accessors
+            var blockRegex = new Regex(@"(public|private|protected|internal)\s+[\w<>,\[\]\.\?]+\s+[\w_]+\s*\{[^}]*get[^}]*;?[^}]*set[^}]*;?[^}]*\}", RegexOptions.Singleline);
+            foreach (Match blockMatch in blockRegex.Matches(noComments))
             {
-                var fullProp = MatchFullPropertyBlock(noComments, text);
+                var block = blockMatch.Value;
+                var fullProp = MatchFullPropertyBlock(block, text);
                 if (fullProp != null)
-                    return fullProp;
+                {
+                    results.Add(fullProp);
+                }
             }
 
-            // No match
-            return new PropertyInfo { NoMatchReason = "No recognizable property pattern found. Please select a valid property (auto, full, or observable)." };
+            // If nothing matched, add a no-match reason
+            if (results.Count == 0)
+            {
+                results.Add(new PropertyInfo { NoMatchReason = "No recognizable property pattern found. Please select a valid property (auto, full, or observable)." });
+            }
+
+            return results;
+        }
+
+        /// <summary>
+        /// Matches a single property (legacy API, now uses ExtractAllProperties and returns the first match).
+        /// </summary>
+        public static PropertyInfo MatchProperty(string text)
+        {
+            var props = ExtractAllProperties(text);
+            return props.Count > 0 ? props[0] : new PropertyInfo { NoMatchReason = "No recognizable property pattern found. Please select a valid property (auto, full, or observable)." };
         }
 
         // Matches full property blocks (with or without backing field)
@@ -140,14 +165,22 @@ namespace SsRefactor
             }
 
             // 5. General full property (fallback, no backing field extraction)
-            var fullMatch = Regex.Match(text, "(public|private|protected|internal)\\s+([\\w<>,\\[\\]\\.\\?]+)\\s+([\\w_]+)\\s*\\{[^}]*get[^}]*;?[^}]*set\\s*\\{([^}]*)\\}[^}]*\\}", RegexOptions.Singleline);
+            var fullMatch = Regex.Match(text, "(public|private|protected|internal)\\s+([\\w<>,\\[\\]\\.\\?]+)\\s+([\\w_]+)\\s*\\{([^}]*)get([^;}]*)[;}]([^}]*)set\\s*\\{([^}]*)\\}[^}]*\\}", RegexOptions.Singleline);
             if (fullMatch.Success)
             {
                 var type = fullMatch.Groups[2].Value;
                 var propertyName = fullMatch.Groups[3].Value;
-                var setterBody = fullMatch.Groups[4].Value;
+                var getterBody = fullMatch.Groups[5].Value;
+                var setterBody = fullMatch.Groups[7].Value;
                 var dependentProperties = ExtractDependentProperties(setterBody, propertyName);
-                return new PropertyInfo { Type = type, PropertyName = propertyName, Kind = "Full", DependentProperties = dependentProperties };
+                // Try to extract field name from getter (e.g., 'return fooBar;')
+                string fieldName = null;
+                var getterFieldMatch = Regex.Match(getterBody, @"return\\s+([a-zA-Z0-9_]+)\\s*;");
+                if (getterFieldMatch.Success)
+                {
+                    fieldName = getterFieldMatch.Groups[1].Value;
+                }
+                return new PropertyInfo { Type = type, PropertyName = propertyName, FieldName = fieldName, Kind = "Full", DependentProperties = dependentProperties };
             }
 
             return null;

@@ -233,22 +233,27 @@ namespace SsRefactor
                         skippedProperties.Add(block);
                         continue;
                     }
-                    var propInfo = PropertyRegexHelper.MatchProperty(block);
-                    if (propInfo != null && propInfo.NoMatchReason == null)
+                    var propInfos = PropertyRegexHelper.ExtractAllProperties(block);
+                    bool anyConverted = false;
+                    foreach (var propInfo in propInfos)
                     {
-                        // Always use underscore prefix for field name
-                        var fieldName = "_" + char.ToLowerInvariant(propInfo.PropertyName[0]) + propInfo.PropertyName.Substring(1);
-                        var attributes = new List<string> { "[ObservableProperty]" };
-                        foreach (var dep in propInfo.DependentProperties)
+                        if (propInfo != null && propInfo.NoMatchReason == null)
                         {
-                            attributes.Add($"[NotifyPropertyChangedFor(nameof({dep}))]");
+                            // Always use the public property name to generate the observable field
+                            var fieldName = "_" + char.ToLowerInvariant(propInfo.PropertyName[0]) + propInfo.PropertyName.Substring(1);
+                            var attributes = new List<string> { "[ObservableProperty]" };
+                            foreach (var dep in propInfo.DependentProperties)
+                            {
+                                attributes.Add($"[NotifyPropertyChangedFor(nameof({dep}))]");
+                            }
+                            var output = string.Join("\n", attributes) + "\nprivate " + propInfo.Type + " " + fieldName + ";";
+                            var indent = PropertyRegexHelper.GetLeadingWhitespace(block);
+                            var indentedOutput = string.Join("\n", output.Split('\n')).Replace("\n", "\n" + indent);
+                            convertedFields.Add(indent + indentedOutput);
+                            anyConverted = true;
                         }
-                        var output = string.Join("\n", attributes) + "\nprivate " + propInfo.Type + " " + fieldName + ";";
-                        var indent = PropertyRegexHelper.GetLeadingWhitespace(block);
-                        var indentedOutput = string.Join("\n", output.Split('\n')).Replace("\n", "\n" + indent);
-                        convertedFields.Add(indent + indentedOutput);
                     }
-                    else
+                    if (!anyConverted)
                     {
                         // Always add the original block to skipped list
                         skippedProperties.Add(block);
