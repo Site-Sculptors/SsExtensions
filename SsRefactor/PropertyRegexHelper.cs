@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using EnvDTE;
 
 namespace SsRefactor
 {
@@ -105,6 +106,87 @@ namespace SsRefactor
         {
             var props = ExtractAllProperties(text);
             return props.Count > 0 ? props[0] : new PropertyInfo { NoMatchReason = "No recognizable property pattern found. Please select a valid property (auto, full, or observable)." };
+        }
+
+        /// <summary>
+        /// Extracts the full property block (including attributes) given a cursor line.
+        /// </summary>
+        public static string ExtractFullPropertyBlock(TextDocument textDoc, int cursorLine)
+        {
+            var totalLines = textDoc.EndPoint.Line;
+            int startLine = cursorLine;
+            int endLine = cursorLine;
+
+            // Expand upwards to include all contiguous attribute lines
+            for (int i = cursorLine; i >= 1; i--)
+            {
+                var lineText = textDoc.CreateEditPoint().GetLines(i, i + 1).Trim();
+                if (lineText.StartsWith("["))
+                {
+                    startLine = i;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            // Expand upwards to the property/field declaration if not already there
+            for (int i = startLine; i >= 1; i--)
+            {
+                var lineText = textDoc.CreateEditPoint().GetLines(i, i + 1).Trim();
+                if (lineText.Contains("public ") || lineText.Contains("private ") || lineText.Contains("protected ") || lineText.Contains("internal "))
+                {
+                    startLine = i;
+                    break;
+                }
+            }
+
+            // Check if this is a single-line auto-property
+            var propLine = textDoc.CreateEditPoint().GetLines(startLine, startLine + 1).Trim();
+            if (System.Text.RegularExpressions.Regex.IsMatch(propLine, @"\{\s*get;\s*set;\s*\}"))
+            {
+                return propLine;
+            }
+
+            // Otherwise, expand downwards to find the end of the property block (matching braces)
+            int openBraces = 0;
+            bool foundStart = false;
+            for (int i = startLine; i <= totalLines; i++)
+            {
+                var lineText = textDoc.CreateEditPoint().GetLines(i, i + 1);
+                if (lineText.Contains("{"))
+                {
+                    openBraces += CountChar(lineText, '{');
+                    foundStart = true;
+                }
+                if (lineText.Contains("}"))
+                {
+                    openBraces -= CountChar(lineText, '}');
+                }
+                if (foundStart && openBraces <= 0)
+                {
+                    endLine = i;
+                    break;
+                }
+                // For field+attribute, just return the attribute+field
+                if (!foundStart && i > startLine && !lineText.Trim().StartsWith("["))
+                {
+                    endLine = i;
+                    break;
+                }
+            }
+            var editPoint = textDoc.CreateEditPoint();
+            var propertyText = editPoint.GetLines(startLine, endLine + 1);
+            return propertyText.Trim();
+        }
+
+        private static int CountChar(string s, char c)
+        {
+            int count = 0;
+            foreach (var ch in s)
+                if (ch == c) count++;
+            return count;
         }
 
         // Matches full property blocks (with or without backing field)

@@ -76,6 +76,83 @@ namespace SsRefactor
             return PropertyRegexHelper.MatchProperty(selectedText) != null;
         }
 
+        /// <summary>
+        /// Expands the selection to the full property block at the cursor, or expands a partial selection to the full property.
+        /// </summary>
+        private string ExpandSelectionToProperty(TextSelection sel, string selectedText = null)
+        {
+            var textDoc = sel.Parent as TextDocument;
+            int cursorLine = sel.ActivePoint.Line;
+
+            // If already looks like a full property, return as is
+            if (!string.IsNullOrWhiteSpace(selectedText) && (selectedText.Contains("get;") || selectedText.Contains("get {")))
+                return selectedText;
+
+            // Check for observable property attribute + field
+            var currentLineText = textDoc.CreateEditPoint().GetLines(cursorLine, cursorLine + 1).Trim();
+            var prevLineText = cursorLine > 1 ? textDoc.CreateEditPoint().GetLines(cursorLine - 1, cursorLine).Trim() : string.Empty;
+            var nextLineText = textDoc.CreateEditPoint().GetLines(cursorLine + 1, cursorLine + 2).Trim();
+            bool isAttribute = currentLineText.StartsWith("[");
+            bool isField = System.Text.RegularExpressions.Regex.IsMatch(currentLineText, @"^(private|protected|internal|public)\s+.*;\s*$");
+            bool prevIsAttribute = prevLineText.StartsWith("[");
+            bool nextIsField = System.Text.RegularExpressions.Regex.IsMatch(nextLineText, @"^(private|protected|internal|public)\s+.*;\s*$");
+
+            // If cursor is on attribute and next line is a field, return both
+            if (isAttribute && nextIsField)
+            {
+                return currentLineText + "\n" + nextLineText;
+            }
+            // If cursor is on field and previous line is an attribute, return both
+            if (isField && prevIsAttribute)
+            {
+                return prevLineText + "\n" + currentLineText;
+            }
+            // If cursor is on a single-line auto-property, return just that line
+            if (System.Text.RegularExpressions.Regex.IsMatch(currentLineText, @"\{\s*get;\s*set;\s*\}"))
+            {
+                return currentLineText;
+            }
+
+            // If selection spans multiple lines, expand as before
+            var anchorLine = sel.AnchorPoint.Line;
+            var activeLine = sel.ActivePoint.Line;
+            var startLine = System.Math.Min(anchorLine, activeLine);
+            var endLine = System.Math.Max(anchorLine, activeLine);
+
+            // Expand upwards to find property start
+            var totalLines = textDoc.EndPoint.Line;
+            int propStart = startLine;
+            for (int i = startLine; i >= 1; i--)
+            {
+                var lineText = textDoc.CreateEditPoint().GetLines(i, i + 1).Trim();
+                if (lineText.Contains("public ") || lineText.Contains("private ") || lineText.Contains("protected ") || lineText.Contains("internal "))
+                {
+                    propStart = i;
+                    break;
+                }
+            }
+            // Expand downwards to find property end (look for closing brace or semicolon)
+            int propEnd = endLine;
+            bool foundEnd = false;
+            for (int i = endLine; i <= totalLines; i++)
+            {
+                var lineText = textDoc.CreateEditPoint().GetLines(i, i + 1);
+                if (lineText.Contains("}") || lineText.Contains(";"))
+                {
+                    propEnd = i;
+                    foundEnd = true;
+                    break;
+                }
+            }
+            if (!foundEnd)
+                propEnd = System.Math.Min(endLine + 2, totalLines); // fallback: a couple lines below
+
+            // Get the full property text
+            var editPoint = textDoc.CreateEditPoint();
+            var propertyText = editPoint.GetLines(propStart, propEnd + 1);
+            return propertyText.Trim();
+        }
+
         private async void Execute(object sender, EventArgs e)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
@@ -88,7 +165,20 @@ namespace SsRefactor
                 var sel = textDoc?.Selection;
                 if (sel == null)
                     return;
-                string selectedText = sel.Text.Trim();
+
+                string selectedText = sel.Text;
+                if (string.IsNullOrWhiteSpace(selectedText))
+                {
+                    // No selection: robustly extract the full property at the cursor
+                    selectedText = PropertyRegexHelper.ExtractFullPropertyBlock(textDoc, sel.ActivePoint.Line);
+                }
+                else
+                {
+                    // Partial selection: try to expand to full property if not already
+                    selectedText = PropertyRegexHelper.ExtractFullPropertyBlock(textDoc, sel.ActivePoint.Line);
+                }
+                if (string.IsNullOrWhiteSpace(selectedText))
+                    return;
 
                 // 1. Check for CommunityToolkit.Mvvm reference
                 var project = dte.ActiveDocument?.ProjectItem?.ContainingProject;
