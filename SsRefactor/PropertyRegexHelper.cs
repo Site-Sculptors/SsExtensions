@@ -56,13 +56,16 @@ namespace SsRefactor
             var results = new List<PropertyInfo>();
             var noComments = RemoveComments(text);
 
-            // 1. Observable properties (one per line)
-            var obsRegex = new Regex(@"\[ObservableProperty\]\s*private\s+([\w<>,\[\]\.\?]+)\s+_([\w_]+);", RegexOptions.Singleline);
+            // 1. Observable properties (one per line, with or without leading underscore)
+            var obsRegex = new Regex(@"\[ObservableProperty\]\s*private\s+([\w<>,\[\]\.\?]+)\s+(_?)([\w_]+);", RegexOptions.Singleline);
+
             foreach (Match obsMatch in obsRegex.Matches(noComments))
             {
                 var type = obsMatch.Groups[1].Value;
-                var field = "_" + obsMatch.Groups[2].Value;
-                var propertyName = char.ToUpperInvariant(obsMatch.Groups[2].Value[0]) + obsMatch.Groups[2].Value.Substring(1);
+                var underscore = obsMatch.Groups[2].Value;
+                var fieldBase = obsMatch.Groups[3].Value;
+                var field = underscore + fieldBase;
+                var propertyName = char.ToUpperInvariant(fieldBase[0]) + fieldBase.Substring(1);
                 results.Add(new PropertyInfo { Type = type, FieldName = field, PropertyName = propertyName, Kind = "Observable" });
             }
 
